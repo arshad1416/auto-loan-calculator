@@ -18,7 +18,7 @@ const fmt = (n: number, decimals = 2) =>
 /** Narrowest board the headline figure sits on; longer figures widen it. */
 const MIN_BOARD_COLS = 9;
 
-const TIER_TONE: Record<string, string> = { Prime: 'green', Limited: 'yellow' };
+const TIER_TONE: Record<string, string> = { Prime: 'green', Limited: 'yellow', Subprime: 'orange' };
 
 const LoanResults: React.FC<Props> = ({ inputs, results, reverseMode, targetBiWeeklyPayment, targetMonthlyPayment }) => {
   const selectedProv = PROVINCES.find((p) => p.code === (inputs.provinceCode || 'ON')) || PROVINCES[0];

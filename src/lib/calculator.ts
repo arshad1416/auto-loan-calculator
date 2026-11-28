@@ -138,6 +138,30 @@ interface YearRules {
   minDownPaymentPct: number;
 }
 
+/**
+ * Tier is a property of the quoted deal, not of the model year: the same car is
+ * Prime at the sheet floor and Subprime once the rate or the term leaves what a
+ * prime sheet will write.
+ *
+ * Bands come from the current lender sheets (Dealertrack, 2026-11-28):
+ * - Prime: up to the top of Desjardins' fixed grid, 10.99%, terms to 96 months (2024+).
+ * - Limited: 11.00-12.99% (NorthLake Gold 12.99%+, Credi tier 4 11.99%+) - subprime
+ *   lenders, still normal-credit placements.
+ * - Subprime: 13.00% and up (Iceberg Gold starts 12.99%, Credi tier 3 15.99%+), and
+ *   anything past 84 months, since every subprime sheet caps at 84.
+ * - Specialty stays for years no bank sheet covers.
+ */
+export const PRIME_APR_CEILING = 10.99;
+export const LIMITED_APR_CEILING = 12.99;
+export const SUBPRIME_TERM_CEILING = 84;
+
+export function financingTierFor(apr: number, termMonths: number, yearTier: string): string {
+  if (yearTier === 'Specialty') return 'Specialty';
+  if (apr <= PRIME_APR_CEILING) return 'Prime';
+  if (apr <= LIMITED_APR_CEILING && termMonths <= SUBPRIME_TERM_CEILING) return 'Limited';
+  return 'Subprime';
+}
+
 export function getYearRules(vehicleYear: number, vehicleCondition?: VehicleCondition): YearRules {
   const currentYear = 2026;
 
@@ -391,7 +415,7 @@ export const calculateAutoLoan = (input: CalculationInput): CalculationResult =>
     minApr,
     minDownPaymentRequired,
     isBankFinancable,
-    financingTier: rules.financingTier,
+    financingTier: financingTierFor(apr, termMonths, rules.financingTier),
     schedule,
     maxVehiclePrice: toCents(vehiclePrice),
     financedNegativeEquity,

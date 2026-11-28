@@ -681,3 +681,39 @@ describe('insurance products tax treatment', () => {
     expect(withIns.maxVehiclePrice).toBeLessThan(without.maxVehiclePrice);
   });
 });
+
+describe('financingTierFor - tier follows the rate and term quoted', () => {
+  const tier = (apr: number, termMonths: number, year = 2024) =>
+    calculateAutoLoan({ ...baseInput, vehicleYear: year, apr, termMonths }).financingTier;
+
+  it('prime rate stays Prime at every term a prime sheet writes, 96 included', () => {
+    expect(tier(6.95, 96)).toBe('Prime');
+    expect(tier(10.99, 96)).toBe('Prime');
+    expect(tier(8.49, 60)).toBe('Prime');
+  });
+
+  it('11.00-12.99% is Limited while the term fits the 84-month subprime cap', () => {
+    expect(tier(11.99, 84)).toBe('Limited');
+    expect(tier(12.99, 72)).toBe('Limited');
+  });
+
+  it('13% and up is Subprime', () => {
+    expect(tier(13.0, 60)).toBe('Subprime');
+    expect(tier(17.99, 84)).toBe('Subprime');
+  });
+
+  it('term breaks the tie: same rate at 96 months, past the 84-month cap, is Subprime', () => {
+    expect(tier(11.99, 84)).toBe('Limited');
+    expect(tier(11.99, 96)).toBe('Subprime');
+    expect(tier(12.99, 96)).toBe('Subprime');
+  });
+
+  it('a prime rate at 96 months stays Prime', () => {
+    expect(tier(9.99, 96)).toBe('Prime');
+  });
+
+  it('years no bank sheet covers stay Specialty whatever the rate', () => {
+    expect(tier(9.99, 36, 2013)).toBe('Specialty');
+    expect(tier(15.99, 36, 2013)).toBe('Specialty');
+  });
+});
