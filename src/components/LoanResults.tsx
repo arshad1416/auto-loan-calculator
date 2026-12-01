@@ -18,7 +18,7 @@ const fmt = (n: number, decimals = 2) =>
 /** Narrowest board the headline figure sits on; longer figures widen it. */
 const MIN_BOARD_COLS = 9;
 
-const TIER_TONE: Record<string, string> = { Prime: 'green', Limited: 'yellow', Subprime: 'orange' };
+const TIER_TONE: Record<string, string> = { Prime: 'green', 'Near-prime': 'yellow', Specialty: 'orange' };
 
 const LoanResults: React.FC<Props> = ({ inputs, results, reverseMode, targetBiWeeklyPayment, targetMonthlyPayment }) => {
   const selectedProv = PROVINCES.find((p) => p.code === (inputs.provinceCode || 'ON')) || PROVINCES[0];
@@ -81,7 +81,7 @@ const LoanResults: React.FC<Props> = ({ inputs, results, reverseMode, targetBiWe
       </div>
 
       <div className="board__signs">
-        <LimitSign caption={['Maximum', 'term']} value={results.maxTermAllowed} unit="months" />
+        <LimitSign caption={['Prime', 'max term']} value={results.primeMaxTerm} unit="months" />
         <LimitSign caption={['Rate', 'floor']} value={results.minApr} unit="percent" compact />
         <div className={`sign sign--tier sign--${TIER_TONE[results.financingTier] ?? 'orange'} retro`}>
           <span className="sign__caption">Financing tier</span>

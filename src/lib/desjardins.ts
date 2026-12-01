@@ -170,3 +170,15 @@ export function desjardinsReserveFor(
     .find((r) => Math.abs(r.apr - apr) < 0.005);
   return match ? match.reservePct : null;
 }
+
+/**
+ * Lowest rate the sheet offers on this deal. When the amount is too small for any reserve (an
+ * empty quote, say) it falls back to the lowest fixed rate for the year and term, so the floor
+ * never reads as zero.
+ */
+export function desjardinsFloorApr(amountFinanced: number, vehicleYear: number, termMonths: number): number {
+  const available = availableDesjardinsRates(amountFinanced, vehicleYear, termMonths);
+  if (available.length > 0) return available[0].apr;
+  const lowest = FIXED_RATE_ROWS[0];
+  return withOldModelPremium(termMonths > EXTENDED_TERM_THRESHOLD ? lowest.extendedApr : lowest.baseApr, vehicleYear);
+}

@@ -6,7 +6,13 @@
  * and the 20 most recent funded contracts.
  */
 
-import { availableDesjardinsRates, desjardinsReserveFor, desjardinsMaxTerm, type AvailableRate } from './desjardins';
+import {
+  availableDesjardinsRates,
+  desjardinsReserveFor,
+  desjardinsMaxTerm,
+  desjardinsFloorApr,
+  type AvailableRate,
+} from './desjardins';
 
 export interface AmortizationPeriod {
   period: number;
@@ -55,7 +61,7 @@ export interface CalculationResult {
   minDownPaymentRequired: number;
   licensingFee: number;
   isBankFinancable: boolean;
-  financingTier: string; // e.g. "Prime", "Limited", "Specialty"
+  financingTier: FinancingTier;
   schedule: AmortizationPeriod[];
   maxVehiclePrice: number;
   financedNegativeEquity: number;
@@ -79,6 +85,12 @@ export interface CalculationResult {
   desjardinsReservePct: number | null;
   /** Desjardins sheet amortization cap for this year (0 = Desjardins not applicable) */
   desjardinsMaxTerm: number;
+  /** Longest term a prime lender finances for this year; the slider can go past it to maxTermAllowed */
+  primeMaxTerm: number;
+  /** Lowest prime rate for this deal; the rate field defaults to 1% above it */
+  primeFloorApr: number;
+  /** Rate the field starts at: prime floor + 1%, or past the prime term the lowest subprime rate booking it */
+  defaultApr: number;
 }
 
 /** Rounds a dollar amount to the nearest cent. */
@@ -138,28 +150,108 @@ interface YearRules {
   minDownPaymentPct: number;
 }
 
+export type FinancingTier = 'Prime' | 'Near-prime' | 'Specialty';
+
 /**
- * Tier is a property of the quoted deal, not of the model year: the same car is
- * Prime at the sheet floor and Subprime once the rate or the term leaves what a
- * prime sheet will write.
+ * Tier is a property of the quoted deal, not of the model year alone.
  *
- * Bands come from the current lender sheets (Dealertrack, 2026-11-28):
- * - Prime: up to the top of Desjardins' fixed grid, 10.99%, terms to 96 months (2024+).
- * - Limited: 11.00-12.99% (NorthLake Gold 12.99%+, Credi tier 4 11.99%+) - subprime
- *   lenders, still normal-credit placements.
- * - Subprime: 13.00% and up (Iceberg Gold starts 12.99%, Credi tier 3 15.99%+), and
- *   anything past 84 months, since every subprime sheet caps at 84.
- * - Specialty stays for years no bank sheet covers.
+ * - Prime: the term is within what the prime lender (Desjardins, in ON) finances for the year, and
+ *   the rate is no higher than the top of its fixed grid, 10.99%.
+ * - Near-prime: the term goes past the prime limit, or the rate is above 10.99%. These deals are
+ *   placed with subprime lenders, whose sheets cap at 84 months.
+ * - Specialty: years no bank sheet covers.
  */
 export const PRIME_APR_CEILING = 10.99;
-export const LIMITED_APR_CEILING = 12.99;
+/** Every subprime sheet on the panel caps here. */
 export const SUBPRIME_TERM_CEILING = 84;
+/** Prime quotes default this far above the prime floor (the owner, 2026-12-01). */
+export const PRIME_DEFAULT_MARKUP = 1;
 
-export function financingTierFor(apr: number, termMonths: number, yearTier: string): string {
+export function financingTierFor(
+  apr: number,
+  termMonths: number,
+  primeMaxTerm: number,
+  yearTier: string,
+): FinancingTier {
   if (yearTier === 'Specialty') return 'Specialty';
-  if (apr <= PRIME_APR_CEILING) return 'Prime';
-  if (apr <= LIMITED_APR_CEILING && termMonths <= SUBPRIME_TERM_CEILING) return 'Limited';
-  return 'Subprime';
+  if (termMonths > primeMaxTerm || apr > PRIME_APR_CEILING) return 'Near-prime';
+  return 'Prime';
+}
+
+/**
+ * Subprime lenders' entry (near-prime) rate and the longest term each books by model year, for the
+ * years where that runs past the Desjardins limit. "Entry" is the lowest tier above the prime
+ * ceiling: NorthLake's Titanium/Platinum tiers (6.99%/8.99%) are prime credit and are left out.
+ * Terms are the best condition grade (low mileage); heavier units book shorter.
+ *
+ * - Santander Tier 8, 11.49% (Tier program eff. 2025-05-21; booking guide 2026-04)
+ * - EdenPark 6 Ride, 11.99% (2026 Ride program eff. 2026-07-01)
+ * - NorthLake Gold, 12.99% (program guide 2026-03; booking guide eff. 2026-04-17)
+ * - AutoCapital Tier 1, 13.49% (eff. 2026-04-03)
+ * Quantifi books 78 months on a 2019 but publishes no rate, so it is not used.
+ */
+interface SubprimeOffer {
+  lender: string;
+  apr: number;
+  /** Longest term by model year */
+  termByYear: Record<number, number>;
+}
+
+export const SUBPRIME_OFFERS: SubprimeOffer[] = [
+  { lender: 'Santander', apr: 11.49, termByYear: { 2016: 30, 2017: 42, 2018: 54, 2019: 66, 2020: 78 } },
+  { lender: 'EdenPark', apr: 11.99, termByYear: { 2016: 36, 2017: 48, 2018: 48, 2019: 72, 2020: 78 } },
+  { lender: 'NorthLake', apr: 12.99, termByYear: { 2016: 48, 2017: 60, 2018: 72, 2019: 72, 2020: 72 } },
+  { lender: 'AutoCapital', apr: 13.49, termByYear: { 2016: 24, 2017: 36, 2018: 48, 2019: 60, 2020: 78 } },
+];
+
+/**
+ * 2016 runs to 60 months at 12.9% on the owner's figures (2026-11-16); no sheet on file books a
+ * 2016 past NorthLake's 48.
+ */
+const OWNER_2016_TERM = 60;
+const OWNER_2016_APR = 12.9;
+
+/** Longest term any subprime lender books for a model year (0 = no extension past the prime limit). */
+export function subprimeMaxTermForYear(vehicleYear: number): number {
+  if (vehicleYear === 2016) return OWNER_2016_TERM;
+  return Math.max(0, ...SUBPRIME_OFFERS.map((o) => o.termByYear[vehicleYear] ?? 0));
+}
+
+/**
+ * Lowest subprime entry rate for this year among the lenders that book this term, or null when
+ * none does.
+ */
+export function nearPrimeAprFor(vehicleYear: number, termMonths: number): number | null {
+  const rates = SUBPRIME_OFFERS
+    .filter((o) => (o.termByYear[vehicleYear] ?? 0) >= termMonths)
+    .map((o) => o.apr);
+  if (rates.length > 0) return Math.min(...rates);
+  if (vehicleYear === 2016 && termMonths <= OWNER_2016_TERM) return OWNER_2016_APR;
+  return null;
+}
+
+export interface TermLimits {
+  /** Longest term a prime lender writes for the year */
+  primeMaxTerm: number;
+  /** Longest term on any lender: the slider's end */
+  maxTermAllowed: number;
+}
+
+/**
+ * In ON the prime limit is the Desjardins amortization table, and the term can be extended to the
+ * longest subprime term at a near-prime rate. Elsewhere (and for years Desjardins does not cover)
+ * the panel guideline is the only limit.
+ */
+export function getTermLimits(
+  vehicleYear: number,
+  vehicleCondition: VehicleCondition | undefined,
+  provinceCode: string | undefined,
+): TermLimits {
+  const panelMax = getYearRules(vehicleYear, vehicleCondition).maxTermAllowed;
+  const primeCap = (provinceCode || 'ON') === 'ON' ? desjardinsMaxTerm(vehicleYear) : 0;
+  // 2016-2020 only: from 2021 the prime limit (84/96) already meets every subprime sheet's 84.
+  if (primeCap === 0) return { primeMaxTerm: panelMax, maxTermAllowed: panelMax };
+  return { primeMaxTerm: primeCap, maxTermAllowed: Math.max(primeCap, subprimeMaxTermForYear(vehicleYear)) };
 }
 
 export function getYearRules(vehicleYear: number, vehicleCondition?: VehicleCondition): YearRules {
@@ -307,11 +399,8 @@ export const calculateAutoLoan = (input: CalculationInput): CalculationResult =>
 
   const rules = getYearRules(vehicleYear, input.vehicleCondition);
   const provCode = provinceCode || 'ON';
-  // Desjardins sheet amortization cap for this year (informational: the rate
-  // list empties past it; maxTermAllowed stays the panel-wide guideline).
   const desjardinsCap = provCode === 'ON' ? desjardinsMaxTerm(vehicleYear) : 0;
-  const maxTermAllowed = rules.maxTermAllowed;
-  const minApr = rules.minApr;
+  const { primeMaxTerm, maxTermAllowed } = getTermLimits(vehicleYear, vehicleCondition, provCode);
   const isBankFinancable = rules.isBankFinancable;
 
   const province = PROVINCES.find(p => p.code === provCode) || PROVINCES[0];
@@ -377,6 +466,16 @@ export const calculateAutoLoan = (input: CalculationInput): CalculationResult =>
   const availableAprs = availableDesjardinsRates(loanPrincipal, vehicleYear, termMonths, provCode);
   const desjardinsReservePct = desjardinsReserveFor(apr, loanPrincipal, vehicleYear, termMonths, provCode);
 
+  // 4c. Prime floor: the Desjardins sheet's lowest rate for this deal at a prime term, else the
+  // year's guideline floor. Past the prime term the floor is the near-prime starting rate.
+  const primeFloorApr = desjardinsCap > 0
+    ? desjardinsFloorApr(loanPrincipal, vehicleYear, Math.min(termMonths, primeMaxTerm))
+    : rules.minApr;
+  const pastPrimeTerm = termMonths > primeMaxTerm;
+  const nearPrimeApr = pastPrimeTerm ? nearPrimeAprFor(vehicleYear, termMonths) : null;
+  const minApr = nearPrimeApr ?? primeFloorApr;
+  const defaultApr = nearPrimeApr ?? Math.round((primeFloorApr + PRIME_DEFAULT_MARKUP) * 100) / 100;
+
   // 5. Monthly Payment Formula
   const monthlyRate = apr / 100 / 12;
   let monthlyPayment = 0;
@@ -415,7 +514,7 @@ export const calculateAutoLoan = (input: CalculationInput): CalculationResult =>
     minApr,
     minDownPaymentRequired,
     isBankFinancable,
-    financingTier: financingTierFor(apr, termMonths, rules.financingTier),
+    financingTier: financingTierFor(apr, termMonths, primeMaxTerm, rules.financingTier),
     schedule,
     maxVehiclePrice: toCents(vehiclePrice),
     financedNegativeEquity,
@@ -434,6 +533,9 @@ export const calculateAutoLoan = (input: CalculationInput): CalculationResult =>
     availableAprs,
     desjardinsReservePct,
     desjardinsMaxTerm: desjardinsCap,
+    primeMaxTerm,
+    primeFloorApr,
+    defaultApr,
   };
 };
 
@@ -466,7 +568,7 @@ export const reverseCalculateAutoLoan = (input: ReverseInput): CalculationResult
   const provCode = provinceCode || 'ON';
   // Term is condition-based.
   const rules = getYearRules(vehicleYear, input.vehicleCondition);
-  const term = Math.min(termMonths, rules.maxTermAllowed);
+  const term = Math.min(termMonths, getTermLimits(vehicleYear, vehicleCondition, provCode).maxTermAllowed);
   const apr = input.apr ?? rules.minApr;
 
   // Binary search for precision and safety under non-linear BC PST and Federal Luxury Tax curves

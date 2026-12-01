@@ -17,72 +17,109 @@ const baseInput: CalculationInput = {
 describe('calculateAutoLoan', () => {
   // ── Year-based lending rules ──────────────────────────────────────
 
-  it('2023+ vehicles: 96mo max, 6.95% min APR, no down payment required, Prime tier', () => {
-    const r = calculateAutoLoan({ ...baseInput, vehicleYear: 2023 });
+  // In ON the prime limit is the Desjardins amortization table, the slider runs on to the longest
+  // subprime term, and the floor is the sheet's lowest rate for the deal (~$48k financed here).
+  const year = (vehicleYear: number, termMonths: number, extra: Partial<CalculationInput> = {}) =>
+    calculateAutoLoan({ ...baseInput, vehicleYear, termMonths, ...extra });
+
+  it('2024+ vehicles: 96mo prime, nothing past it, 6.95% promo floor, Prime tier', () => {
+    const r = year(2024, 96);
+    expect(r.primeMaxTerm).toBe(96);
     expect(r.maxTermAllowed).toBe(96);
-    expect(r.minApr).toBe(6.95);
+    expect(r.primeFloorApr).toBe(6.95);
     expect(r.minDownPaymentRequired).toBe(0);
     expect(r.isBankFinancable).toBe(true);
     expect(r.financingTier).toBe('Prime');
   });
 
-  it('2024+ new vehicles: 96mo max, 6.95% min APR, Prime tier', () => {
-    const r = calculateAutoLoan({ ...baseInput, vehicleYear: 2024, vehicleCondition: 'new' });
+  it('2024+ new vehicles: 96mo max, 6.95% floor, Prime tier', () => {
+    const r = year(2024, 84, { vehicleCondition: 'new' });
     expect(r.maxTermAllowed).toBe(96);
     expect(r.minApr).toBe(6.95);
-    expect(r.isBankFinancable).toBe(true);
     expect(r.financingTier).toBe('Prime');
   });
 
-  it('2021-2022 vehicles: 84mo max, 6.99% min APR, Prime tier', () => {
-    const r = calculateAutoLoan({ ...baseInput, vehicleYear: 2021 });
-    expect(r.maxTermAllowed).toBe(84);
-    expect(r.minApr).toBe(6.99);
-    expect(r.isBankFinancable).toBe(true);
-    expect(r.financingTier).toBe('Prime');
+  it('2021-2023 vehicles: 84mo prime and max (every subprime sheet stops at 84)', () => {
+    for (const y of [2021, 2023]) {
+      const r = year(y, 84);
+      expect(r.primeMaxTerm).toBe(84);
+      expect(r.maxTermAllowed).toBe(84);
+      expect(r.financingTier).toBe('Prime');
+    }
+    expect(year(2023, 84).primeFloorApr).toBe(6.95); // promo covers 2023-2027
+    expect(year(2021, 84).primeFloorApr).toBe(7.99); // lowest fixed rate
   });
 
-  it('2019-2020 vehicles: 84mo max, 7.99% min APR, Prime tier', () => {
-    const r = calculateAutoLoan({ ...baseInput, vehicleYear: 2019 });
-    expect(r.maxTermAllowed).toBe(84);
-    expect(r.minApr).toBe(7.99);
-    expect(r.isBankFinancable).toBe(true);
-    expect(r.financingTier).toBe('Prime');
+  it('2019-2020 vehicles: 60/72mo prime, extendable to 72/78 near-prime', () => {
+    expect(year(2019, 60).primeMaxTerm).toBe(60);
+    expect(year(2019, 60).maxTermAllowed).toBe(72);
+    expect(year(2020, 72).primeMaxTerm).toBe(72);
+    expect(year(2020, 72).maxTermAllowed).toBe(78);
+    expect(year(2019, 60).minApr).toBe(7.99);
+    expect(year(2019, 60).financingTier).toBe('Prime');
   });
 
-  it('2018 vehicles: 72mo max, 7.99% min APR, Prime tier', () => {
-    const r = calculateAutoLoan({ ...baseInput, vehicleYear: 2018 });
+  it('2018 vehicles: 48mo prime, 72mo near-prime, 2% older-model premium on the floor', () => {
+    const r = year(2018, 48);
+    expect(r.primeMaxTerm).toBe(48);
     expect(r.maxTermAllowed).toBe(72);
-    expect(r.minApr).toBe(7.99);
-    expect(r.isBankFinancable).toBe(true);
+    expect(r.primeFloorApr).toBe(9.99);
     expect(r.financingTier).toBe('Prime');
   });
 
   // 2015-2017 are bank financable: 2026 contracts show National Bank funding a 2015 and a 2017,
   // and CIBC funding a 2016.
-  it('2017 vehicles: 60mo max, 8.49% min APR, Prime tier, 5% down', () => {
-    const r = calculateAutoLoan({ ...baseInput, vehicleYear: 2017 });
+  it('2017 vehicles: 36mo prime, 60mo near-prime, 9.99% floor, 5% down', () => {
+    const r = year(2017, 36);
+    expect(r.primeMaxTerm).toBe(36);
     expect(r.maxTermAllowed).toBe(60);
-    expect(r.minApr).toBe(8.49);
+    expect(r.primeFloorApr).toBe(9.99);
     expect(r.isBankFinancable).toBe(true);
-    expect(r.financingTier).toBe('Prime');
     expect(r.minDownPaymentRequired).toBe(Math.round(45000 * 0.05));
   });
 
-  it('2016 vehicles: 48mo max, 8.99% min APR, Prime tier', () => {
-    const r = calculateAutoLoan({ ...baseInput, vehicleYear: 2016 });
-    expect(r.maxTermAllowed).toBe(48);
-    expect(r.minApr).toBe(8.99);
+  it('2016 vehicles: 36mo prime, 60mo near-prime (owner figure), 9.99% floor', () => {
+    const r = year(2016, 36);
+    expect(r.primeMaxTerm).toBe(36);
+    expect(r.maxTermAllowed).toBe(60);
+    expect(r.primeFloorApr).toBe(9.99);
     expect(r.isBankFinancable).toBe(true);
   });
 
-  it('2015 vehicles: 48mo max, 9.59% min APR, Prime tier, 10% down', () => {
-    const r = calculateAutoLoan({ ...baseInput, vehicleYear: 2015 });
+  it('2015 vehicles: no Desjardins, so the panel guideline is both limits: 48mo, 9.59%, 10% down', () => {
+    const r = year(2015, 48);
+    expect(r.primeMaxTerm).toBe(48);
     expect(r.maxTermAllowed).toBe(48);
     expect(r.minApr).toBe(9.59);
     expect(r.isBankFinancable).toBe(true);
     expect(r.financingTier).toBe('Prime');
     expect(r.minDownPaymentRequired).toBe(Math.round(45000 * 0.10));
+  });
+
+  it('outside Ontario the panel guideline sets the term and there is no near-prime extension', () => {
+    const r = year(2018, 72, { provinceCode: 'AB' });
+    expect(r.primeMaxTerm).toBe(72);
+    expect(r.maxTermAllowed).toBe(72);
+    expect(r.minApr).toBe(7.99);
+  });
+
+  it('defaults the rate to 1% over the prime floor, and to the subprime entry rate past the prime term', () => {
+    expect(year(2024, 96).defaultApr).toBe(7.95);
+    expect(year(2021, 84).defaultApr).toBe(8.99);
+    expect(year(2018, 48).defaultApr).toBe(10.99);
+    expect(year(2018, 54).defaultApr).toBe(11.49); // Santander books a 2018 to 54
+    expect(year(2018, 60).defaultApr).toBe(12.99); // only NorthLake books 55-72
+    expect(year(2019, 66).defaultApr).toBe(11.49);
+    expect(year(2019, 72).defaultApr).toBe(11.99); // EdenPark
+    expect(year(2017, 42).defaultApr).toBe(11.49);
+    expect(year(2016, 48).defaultApr).toBe(12.99);
+    expect(year(2016, 60).defaultApr).toBe(12.9); // owner's 2016 figures
+  });
+
+  it('a small amount with no reserve-backed rate still has a floor (lowest fixed rate)', () => {
+    const r = year(2024, 96, { vehiclePrice: 0, downPayment: 0, lenderAdminFee: 0 });
+    expect(r.availableAprs).toEqual([]);
+    expect(r.primeFloorApr).toBe(8.99); // 7.99 extended to 8.99 past 84 months
   });
 
   it('2012-2014 vehicles: 42mo max, 12.95% min APR, Specialty, 25% down', () => {
@@ -631,13 +668,11 @@ describe('Desjardins reserve gating in calculateAutoLoan', () => {
     expect(r.desjardinsReservePct).toBeNull();
   });
 
-  it('empties the rate list past the Desjardins term cap while maxTermAllowed stays panel', () => {
-    // 2023 panel max is 96 (CIBC/TD prime placements) but the sheet caps 2023 at 84
-    const r = calculateAutoLoan({ ...baseInput, vehicleYear: 2023, termMonths: 96 });
-    expect(r.maxTermAllowed).toBe(96); // panel guideline untouched
-    expect(r.desjardinsMaxTerm).toBe(84);
-    expect(r.availableAprs).toEqual([]); // no Desjardins rate backs a 96mo 2023
-    expect(r.desjardinsMaxTerm > 0 && calculateAutoLoan({ ...baseInput, vehicleYear: 2023, termMonths: 84 }).availableAprs.length > 0).toBe(true);
+  it('empties the rate list past the Desjardins term cap', () => {
+    const r = calculateAutoLoan({ ...baseInput, vehicleYear: 2020, termMonths: 78 });
+    expect(r.desjardinsMaxTerm).toBe(72);
+    expect(r.availableAprs).toEqual([]); // no Desjardins rate backs a 78mo 2020
+    expect(calculateAutoLoan({ ...baseInput, vehicleYear: 2020, termMonths: 72 }).availableAprs.length).toBeGreaterThan(0);
   });
 
   it('shows a reserve for a sheet rate and null for an off-sheet rate', () => {
@@ -692,20 +727,17 @@ describe('financingTierFor - tier follows the rate and term quoted', () => {
     expect(tier(8.49, 60)).toBe('Prime');
   });
 
-  it('11.00-12.99% is Limited while the term fits the 84-month subprime cap', () => {
-    expect(tier(11.99, 84)).toBe('Limited');
-    expect(tier(12.99, 72)).toBe('Limited');
+  it('above 10.99% is Near-prime at any term', () => {
+    expect(tier(11.0, 60)).toBe('Near-prime');
+    expect(tier(12.99, 84)).toBe('Near-prime');
+    expect(tier(17.99, 96)).toBe('Near-prime');
   });
 
-  it('13% and up is Subprime', () => {
-    expect(tier(13.0, 60)).toBe('Subprime');
-    expect(tier(17.99, 84)).toBe('Subprime');
-  });
-
-  it('term breaks the tie: same rate at 96 months, past the 84-month cap, is Subprime', () => {
-    expect(tier(11.99, 84)).toBe('Limited');
-    expect(tier(11.99, 96)).toBe('Subprime');
-    expect(tier(12.99, 96)).toBe('Subprime');
+  it('a term past the prime limit is Near-prime even at a prime rate', () => {
+    expect(tier(9.99, 36, 2017)).toBe('Prime');
+    expect(tier(9.99, 42, 2017)).toBe('Near-prime');
+    expect(tier(7.99, 72, 2020)).toBe('Prime');
+    expect(tier(7.99, 78, 2020)).toBe('Near-prime');
   });
 
   it('a prime rate at 96 months stays Prime', () => {

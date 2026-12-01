@@ -1,9 +1,15 @@
-import { getYearRules } from '../lib/calculator';
+import { getYearRules, getTermLimits } from '../lib/calculator';
+import { desjardinsFloorApr, desjardinsMaxTerm } from '../lib/desjardins';
+
+/** A representative amount financed for the floor column: high enough for every promo to apply. */
+const SAMPLE_AMOUNT = 50000;
 
 interface Band {
   from: number;
   to: number;
   maxTerm: number;
+  /** Longest near-prime term, when it runs past the prime limit (0 = none) */
+  nearPrimeTerm: number;
   minApr: number;
   minDownPct: number;
   bank: boolean;
@@ -18,11 +24,17 @@ function buildBands(): Band[] {
   const bands: Band[] = [];
   for (let year = NEWEST; year >= OLDEST; year--) {
     const r = getYearRules(year, 'used');
+    const limits = getTermLimits(year, 'used', 'ON');
+    const nearPrimeTerm = limits.maxTermAllowed > limits.primeMaxTerm ? limits.maxTermAllowed : 0;
+    const minApr = desjardinsMaxTerm(year) > 0
+      ? desjardinsFloorApr(SAMPLE_AMOUNT, year, limits.primeMaxTerm)
+      : r.minApr;
     const last = bands[bands.length - 1];
     if (
       last &&
-      last.maxTerm === r.maxTermAllowed &&
-      last.minApr === r.minApr &&
+      last.maxTerm === limits.primeMaxTerm &&
+      last.nearPrimeTerm === nearPrimeTerm &&
+      last.minApr === minApr &&
       last.minDownPct === r.minDownPaymentPct &&
       last.bank === r.isBankFinancable
     ) {
@@ -31,8 +43,9 @@ function buildBands(): Band[] {
       bands.push({
         from: year,
         to: year,
-        maxTerm: r.maxTermAllowed,
-        minApr: r.minApr,
+        maxTerm: limits.primeMaxTerm,
+        nearPrimeTerm,
+        minApr,
         minDownPct: r.minDownPaymentPct,
         bank: r.isBankFinancable,
       });
@@ -66,7 +79,7 @@ const LenderLimits: React.FC = () => (
         <thead>
           <tr>
             <th scope="col">Model year</th>
-            <th scope="col">Longest term</th>
+            <th scope="col">Longest prime term</th>
             <th scope="col">Rate floor</th>
             <th scope="col">Minimum down</th>
             <th scope="col">Who lends</th>
@@ -76,7 +89,10 @@ const LenderLimits: React.FC = () => (
           {BANDS.map((band, i) => (
             <tr key={band.to}>
               <th scope="row">{label(band, i)}</th>
-              <td>{band.maxTerm} mo</td>
+              <td>
+                {band.maxTerm} mo
+                {band.nearPrimeTerm > 0 && <> ({band.nearPrimeTerm} near-prime)</>}
+              </td>
               <td>{band.minApr.toFixed(2)}%</td>
               <td>{band.minDownPct ? `${Math.round(band.minDownPct * 100)}%` : 'None'}</td>
               <td>{band.bank ? 'Banks' : 'Specialty'}</td>
@@ -86,8 +102,9 @@ const LenderLimits: React.FC = () => (
       </table>
     </div>
     <p className="fineprint">
-      Guidelines for used vehicles, read straight from the rules the calculator runs on. The lender's approval is what
-      counts.
+      Guidelines for used vehicles in Ontario, read straight from the rules the calculator runs on. Rate floors are the
+      prime sheet's lowest rate on about $50,000 financed; quotes start 1% above it. A term past the prime limit moves the
+      deal to near-prime lenders at their rates. The lender's approval is what counts.
     </p>
   </section>
 );

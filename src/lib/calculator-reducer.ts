@@ -21,6 +21,11 @@ export interface CalculatorState {
   termByYear: Record<number, number>;
   /** True when we raised the down payment to the year's minimum, so the note can stay red. */
   downPaymentRaised: boolean;
+  /**
+   * True once the user types a rate. Until then the rate follows the deal's default (prime floor + 1%,
+   * or the near-prime rate past the prime term). A year change or crossing the prime term resets it.
+   */
+  aprTouched: boolean;
 }
 
 export type CalculatorAction =
@@ -101,10 +106,11 @@ export function createInitialState(_skipUrl = false): CalculatorState {
     inputs.lenderAdminFee = provCode === 'ON' ? 2000 : 0;
   }
 
+  const firstPass = calculateAutoLoan(inputs);
+  inputs.termMonths = Math.min(inputs.termMonths, firstPass.primeMaxTerm);
+  inputs.downPayment = firstPass.minDownPaymentRequired;
+  inputs.apr = calculateAutoLoan(inputs).defaultApr;
   const results = calculateAutoLoan(inputs);
-  inputs.apr = results.minApr;
-  inputs.termMonths = Math.min(inputs.termMonths, results.maxTermAllowed);
-  inputs.downPayment = results.minDownPaymentRequired;
 
   const reverseMode = false;
   const targetBiWeeklyPayment = 500;
@@ -120,10 +126,11 @@ export function createInitialState(_skipUrl = false): CalculatorState {
     targetMonthlyPayment,
     termByYear: {},
     downPaymentRaised: false,
+    aprTouched: false,
   };
 
   if (reverseMode) {
-    initialState.inputs.termMonths = initialState.results.maxTermAllowed;
+    initialState.inputs.termMonths = initialState.results.primeMaxTerm;
     initialState.results = runReverseCalc(initialState, {});
     initialState.inputs.downPayment = initialState.results.minDownPaymentRequired;
     initialState.inputs.vehiclePrice = initialState.results.maxVehiclePrice;
@@ -146,10 +153,40 @@ function rememberTerm(
   return { ...state.termByYear, [newInputs.vehicleYear]: newInputs.termMonths };
 }
 
-/** Term to use when switching to `year`: the user's earlier pick for that year, else the year's max. */
-function termForYear(state: CalculatorState, year: number, maxTermAllowed: number): number {
-  const remembered = state.termByYear[year];
-  return Math.min(remembered ?? maxTermAllowed, maxTermAllowed);
+/** True when the term sits on the other side of the prime limit from `fromTerm`. */
+function crossedPrimeTerm(fromTerm: number, toTerm: number, primeMaxTerm: number): boolean {
+  return (fromTerm > primeMaxTerm) !== (toTerm > primeMaxTerm);
+}
+
+/**
+ * Settles the rate and results for a forward (payment) quote: the rate follows the deal's default
+ * unless the user typed one. One extra pass is enough, since the default depends only on the
+ * amount financed, year and term, never on the rate itself.
+ */
+function settleForward(inputs: CalculationInput, aprTouched: boolean): { inputs: CalculationInput; results: CalculationResult } {
+  const results = calculateAutoLoan(inputs);
+  if (aprTouched || inputs.apr === results.defaultApr) return { inputs, results };
+  const reseeded = { ...inputs, apr: results.defaultApr };
+  return { inputs: reseeded, results: calculateAutoLoan(reseeded) };
+}
+
+/** Same as settleForward for budget (reverse) mode, where the price is solved from the payment. */
+function settleReverse(state: CalculatorState, inputs: CalculationInput, aprTouched: boolean): { inputs: CalculationInput; results: CalculationResult } {
+  const results = runReverseCalc({ ...state, inputs }, {});
+  if (aprTouched || inputs.apr === results.defaultApr) {
+    return { inputs: { ...inputs, vehiclePrice: results.maxVehiclePrice }, results };
+  }
+  const reseeded = { ...inputs, apr: results.defaultApr };
+  const again = runReverseCalc({ ...state, inputs: reseeded }, {});
+  return { inputs: { ...reseeded, vehiclePrice: again.maxVehiclePrice }, results: again };
+}
+
+/** Whether the rate is user-set after this field edit: typing a rate sets it, crossing the prime term clears it. */
+function nextAprTouched(state: CalculatorState, action: { field: keyof CalculationInput }, newInputs: CalculationInput): boolean {
+  if (action.field === 'apr') return true;
+  if (action.field === 'termMonths' &&
+      crossedPrimeTerm(state.inputs.termMonths, newInputs.termMonths, state.results.primeMaxTerm)) return false;
+  return state.aprTouched;
 }
 
 export function calculatorReducer(state: CalculatorState, action: CalculatorAction): CalculatorState {
@@ -163,15 +200,16 @@ export function calculatorReducer(state: CalculatorState, action: CalculatorActi
             newInputs = { ...newInputs, licensingFee: province.defaultLicensingFee, lenderAdminFee: action.value === 'ON' ? 2000 : 0 };
           }
         }
-        const newState = { ...state, inputs: newInputs };
-        const results = runReverseCalc(newState, {});
+        const aprTouched = nextAprTouched(state, action, newInputs);
+        const settled = settleReverse(state, newInputs, aprTouched);
         return {
           ...state,
-          inputs: { ...newInputs, vehiclePrice: results.maxVehiclePrice },
-          results,
+          inputs: settled.inputs,
+          results: settled.results,
           adjustments: null,
           termByYear: rememberTerm(state, action, newInputs),
           downPaymentRaised: action.field === 'downPayment' ? false : state.downPaymentRaised,
+          aprTouched,
         };
       }
       let newInputs = { ...state.inputs, [action.field]: action.value };
@@ -181,14 +219,17 @@ export function calculatorReducer(state: CalculatorState, action: CalculatorActi
           newInputs = { ...newInputs, licensingFee: province.defaultLicensingFee, lenderAdminFee: action.value === 'ON' ? 2000 : 0 };
         }
       }
+      const aprTouched = nextAprTouched(state, action, newInputs);
+      const settled = settleForward(newInputs, aprTouched);
       return {
         ...state,
-        inputs: newInputs,
-        results: calculateAutoLoan(newInputs),
+        inputs: settled.inputs,
+        results: settled.results,
         adjustments: null,
         termByYear: rememberTerm(state, action, newInputs),
         // Editing the down payment clears the "we raised it" flag; it re-arms on the next commit.
         downPaymentRaised: action.field === 'downPayment' ? false : state.downPaymentRaised,
+        aprTouched,
       };
     }
 
@@ -200,24 +241,10 @@ export function calculatorReducer(state: CalculatorState, action: CalculatorActi
         return state.downPaymentRaised ? { ...state, downPaymentRaised: false } : state;
       }
       const newInputs = { ...state.inputs, downPayment: required };
-      if (state.reverseMode) {
-        const newState = { ...state, inputs: newInputs };
-        const results = runReverseCalc(newState, {});
-        return {
-          ...state,
-          inputs: { ...newInputs, vehiclePrice: results.maxVehiclePrice },
-          results,
-          adjustments: null,
-          downPaymentRaised: true,
-        };
-      }
-      return {
-        ...state,
-        inputs: newInputs,
-        results: calculateAutoLoan(newInputs),
-        adjustments: null,
-        downPaymentRaised: true,
-      };
+      const settled = state.reverseMode
+        ? settleReverse(state, newInputs, state.aprTouched)
+        : settleForward(newInputs, state.aprTouched);
+      return { ...state, ...settled, adjustments: null, downPaymentRaised: true };
     }
 
     case 'SET_YEAR': {
@@ -227,80 +254,31 @@ export function calculatorReducer(state: CalculatorState, action: CalculatorActi
         return { ...state, inputs: { ...oldInputs, vehicleYear: year }, adjustments: null };
       }
 
-      if (state.reverseMode) {
-        const newInputs = { ...oldInputs, vehicleYear: year };
-        const rulesResult = calculateAutoLoan(newInputs);
-        // minApr is advisory, not a floor: keep the user's rate on a year change. Real lender rates
-        // are set by credit tier, not model year, so a rate below minApr is legitimate. The rate input
-        // shows a "below market rate" warning instead of silently overriding the entered value.
-        const clampedApr = newInputs.apr;
-        const finalInputs = { ...newInputs, apr: clampedApr };
-        // Restore the term the user previously chose for this year; otherwise use the year's max,
-        // snapped to the Desjardins-placeable term in ON (the slider keeps the full panel range).
-        const reverseDefaultMax = rulesResult.desjardinsMaxTerm > 0
-          ? Math.min(rulesResult.maxTermAllowed, rulesResult.desjardinsMaxTerm)
-          : rulesResult.maxTermAllowed;
-        const inputsForCalc = { ...finalInputs, termMonths: termForYear(state, year, reverseDefaultMax) };
-        // The down payment is left as entered. The "Min Down Required" note tells the user what the
-        // new year needs; it is only raised on blur (COMMIT_DOWN_PAYMENT).
-        const results = runReverseCalc({ ...state, inputs: inputsForCalc }, {});
-        const inputsWithClampedDown = { ...inputsForCalc, vehiclePrice: results.maxVehiclePrice };
-
-        const adjustments: Adjustment = {
-          apr: null,
-          termMonths: oldInputs.termMonths !== inputsForCalc.termMonths ? { from: oldInputs.termMonths, to: inputsForCalc.termMonths } : null,
-          downPayment: null,
-        };
-
-        const finalState = {
-          ...state,
-          inputs: inputsWithClampedDown,
-          results: runReverseCalc({ ...state, inputs: inputsWithClampedDown }, {}),
-          downPaymentRaised: false,
-        };
-
-        return {
-          ...finalState,
-          adjustments: adjustments.termMonths ? adjustments : null,
-        };
-      }
-
-      // Forward mode
-      const newInputs = { ...oldInputs, vehicleYear: year };
-      const rulesResult = calculateAutoLoan(newInputs);
-
-      // Rate still re-seeds from the year: the tool is an estimate keyed on year/price/down payment.
-      // Seeded from the Desjardins sheet's lowest reserve-backed rate at the restored term when one
-      // exists, falling back to the CARF guideline. The default quote snaps to the Desjardins-
-      // placeable term in ON while the slider keeps the full panel range.
-      const defaultMax = rulesResult.desjardinsMaxTerm > 0
-        ? Math.min(rulesResult.maxTermAllowed, rulesResult.desjardinsMaxTerm)
-        : rulesResult.maxTermAllowed;
-      const termMonths = termForYear(state, year, defaultMax);
-      const withNewTerm = calculateAutoLoan({ ...newInputs, termMonths });
-
-      const finalInputs = {
-        ...newInputs,
-        apr: withNewTerm.availableAprs[0]?.apr ?? rulesResult.minApr,
-        // Restore the term the user previously chose for this year; otherwise use the year's max.
-        termMonths,
-        // Down payment is left as entered — the "Min Down Required" note communicates the new
-        // requirement, and it is only raised on blur (COMMIT_DOWN_PAYMENT).
-      };
+      // A new year opens at the prime lender's longest term for it (or the term the user chose for
+      // that year earlier, clamped to what the year allows), and the rate re-seeds to that tier's
+      // default. The down payment is left as entered: the "Min Down Required" note says what the
+      // year needs, and it is only raised on blur (COMMIT_DOWN_PAYMENT).
+      const yearInputs = { ...oldInputs, vehicleYear: year };
+      const limits = calculateAutoLoan(yearInputs);
+      const remembered = state.termByYear[year];
+      const termMonths = Math.min(remembered ?? limits.primeMaxTerm, limits.maxTermAllowed);
+      const withTerm = { ...yearInputs, termMonths };
+      const settled = state.reverseMode
+        ? settleReverse(state, withTerm, false)
+        : settleForward(withTerm, false);
 
       const adjustments: Adjustment = {
-        apr: oldInputs.apr !== finalInputs.apr ? { from: oldInputs.apr, to: finalInputs.apr } : null,
-        termMonths: oldInputs.termMonths !== finalInputs.termMonths ? { from: oldInputs.termMonths, to: finalInputs.termMonths } : null,
+        apr: oldInputs.apr !== settled.inputs.apr ? { from: oldInputs.apr, to: settled.inputs.apr } : null,
+        termMonths: oldInputs.termMonths !== termMonths ? { from: oldInputs.termMonths, to: termMonths } : null,
         downPayment: null,
       };
 
-      const hasAdjustments = adjustments.apr || adjustments.termMonths || adjustments.downPayment;
-
       return {
         ...state,
-        inputs: finalInputs,
-        results: calculateAutoLoan(finalInputs),
-        adjustments: hasAdjustments ? adjustments : null,
+        ...settled,
+        adjustments: adjustments.apr || adjustments.termMonths ? adjustments : null,
+        downPaymentRaised: state.reverseMode ? false : state.downPaymentRaised,
+        aprTouched: false,
       };
     }
 
@@ -331,15 +309,10 @@ export function calculatorReducer(state: CalculatorState, action: CalculatorActi
         reverseMode: true,
         targetBiWeeklyPayment: targetBiWeekly,
         targetMonthlyPayment: targetMonthly,
-        inputs: { ...state.inputs, downPayment, termMonths: state.results.maxTermAllowed },
+        inputs: { ...state.inputs, downPayment },
       };
-      const results = runReverseCalc(newState, {});
-      return {
-        ...newState,
-        inputs: { ...newState.inputs, vehiclePrice: results.maxVehiclePrice },
-        results,
-        adjustments: null,
-      };
+      const settled = settleReverse(newState, newState.inputs, state.aprTouched);
+      return { ...newState, ...settled, adjustments: null };
     }
 
     case 'SET_TARGET_BIWEEKLY': {

@@ -28,29 +28,74 @@ const makeState = (overrides: Partial<CalculationInput>, reverseMode = false): C
     targetMonthlyPayment: 0,
     termByYear: {},
     downPaymentRaised: false,
+    aprTouched: false,
   };
 };
 
 describe('calculatorReducer — Desjardins-backed rate seeding and insurance', () => {
-  it('forward SET_YEAR: re-seeds APR from the lowest reserve-backed rate (6.95% promo), not the guideline', () => {
+  it('forward SET_YEAR: rate re-seeds to 1% over the Desjardins floor at the prime max term', () => {
     const state = makeState({});
     const next = calculatorReducer(state, { type: 'SET_YEAR', year: 2023 });
-    // default quote snaps to the Desjardins-placeable term (84 on a 2023 in ON);
-    // ~$48k financed there: promos backed, lowest is 6.95%
-    expect(next.inputs.apr).toBe(6.95);
+    // ~$48k financed on a 2023: the 6.95% promo is the floor
     expect(next.inputs.termMonths).toBe(84);
+    expect(next.inputs.apr).toBe(7.95);
+    expect(next.results.financingTier).toBe('Prime');
   });
 
-  it('forward SET_YEAR: falls back to the CARF guideline when no rate is backed (price 0)', () => {
-    const state = makeState({ vehiclePrice: 0 });
+  it('forward SET_YEAR: with nothing financed the floor is the lowest fixed rate', () => {
+    const state = makeState({ vehiclePrice: 0, downPayment: 0 });
     const next = calculatorReducer(state, { type: 'SET_YEAR', year: 2024 });
-    expect(next.inputs.apr).toBe(6.95);
+    expect(next.inputs.termMonths).toBe(96);
+    expect(next.inputs.apr).toBe(9.99); // 8.99 (7.99 past 84 months) + 1
   });
 
-  it('reverse SET_YEAR keeps the user rate (minApr is advisory, not a floor)', () => {
-    const state = makeState({ apr: 6.95, termMonths: 96 }, true);
-    const next = calculatorReducer(state, { type: 'SET_YEAR', year: 2020 });
-    expect(next.inputs.apr).toBe(6.95); // kept despite being below the 7.99 guideline
+  it('SET_YEAR resets a typed rate to the new year default, in budget mode too', () => {
+    let state = makeState({}, true);
+    state = calculatorReducer(state, { type: 'SET_FIELD', field: 'apr', value: 5.5 });
+    expect(state.aprTouched).toBe(true);
+    state = calculatorReducer(state, { type: 'SET_YEAR', year: 2020 });
+    expect(state.inputs.termMonths).toBe(72);
+    expect(state.inputs.apr).toBe(8.99);
+    expect(state.aprTouched).toBe(false);
+  });
+
+  it('extending past the prime term switches to the subprime rate and Near-prime; coming back restores prime', () => {
+    let state = calculatorReducer(makeState({}), { type: 'SET_YEAR', year: 2018 });
+    expect(state.inputs.termMonths).toBe(48);
+    expect(state.inputs.apr).toBe(10.99);
+    expect(state.results.financingTier).toBe('Prime');
+
+    state = calculatorReducer(state, { type: 'SET_FIELD', field: 'termMonths', value: 54 });
+    expect(state.inputs.apr).toBe(11.49);
+    expect(state.results.financingTier).toBe('Near-prime');
+
+    state = calculatorReducer(state, { type: 'SET_FIELD', field: 'termMonths', value: 72 });
+    expect(state.inputs.apr).toBe(12.99);
+
+    state = calculatorReducer(state, { type: 'SET_FIELD', field: 'termMonths', value: 36 });
+    expect(state.inputs.apr).toBe(10.99);
+    expect(state.results.financingTier).toBe('Prime');
+  });
+
+  it('a typed rate (the floor itself, say) stays until the term crosses the prime limit', () => {
+    let state = calculatorReducer(makeState({}), { type: 'SET_YEAR', year: 2021 });
+    state = calculatorReducer(state, { type: 'SET_FIELD', field: 'apr', value: 7.99 });
+    state = calculatorReducer(state, { type: 'SET_FIELD', field: 'vehiclePrice', value: 30000 });
+    state = calculatorReducer(state, { type: 'SET_FIELD', field: 'termMonths', value: 72 });
+    expect(state.inputs.apr).toBe(7.99);
+    expect(state.results.financingTier).toBe('Prime');
+
+    state = calculatorReducer(makeState({ vehicleYear: 2019, termMonths: 60 }), { type: 'SET_FIELD', field: 'apr', value: 8.5 });
+    state = calculatorReducer(state, { type: 'SET_FIELD', field: 'termMonths', value: 66 });
+    expect(state.inputs.apr).toBe(11.49);
+    expect(state.aprTouched).toBe(false);
+  });
+
+  it('an untouched rate follows the floor as the amount financed changes', () => {
+    let state = calculatorReducer(makeState({ vehiclePrice: 20000 }), { type: 'SET_YEAR', year: 2024 });
+    expect(state.inputs.apr).toBe(9.99); // under $30k: no promo; 7.99 is 8.99 at 96mo, + 1
+    state = calculatorReducer(state, { type: 'SET_FIELD', field: 'vehiclePrice', value: 45000 });
+    expect(state.inputs.apr).toBe(7.95); // promo 6.95 now backed
   });
 
   it('termByYear: restores a manually chosen term when switching years and back', () => {
@@ -59,7 +104,7 @@ describe('calculatorReducer — Desjardins-backed rate seeding and insurance', (
     expect(state.termByYear[2024]).toBe(60);
 
     state = calculatorReducer(state, { type: 'SET_YEAR', year: 2023 });
-    expect(state.inputs.termMonths).toBe(84); // no memory for 2023 -> Desjardins-placeable max
+    expect(state.inputs.termMonths).toBe(84); // no memory for 2023 -> prime max
 
     state = calculatorReducer(state, { type: 'SET_YEAR', year: 2024 });
     expect(state.inputs.termMonths).toBe(60); // restored
