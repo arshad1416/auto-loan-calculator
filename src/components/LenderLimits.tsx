@@ -8,8 +8,8 @@ interface Band {
   from: number;
   to: number;
   maxTerm: number;
-  /** Longest near-prime term, when it runs past the prime limit (0 = none) */
-  nearPrimeTerm: number;
+  /** Longest subprime term, when it runs past the prime limit (0 = none) */
+  subprimeTerm: number;
   minApr: number;
   minDownPct: number;
   bank: boolean;
@@ -25,7 +25,7 @@ function buildBands(): Band[] {
   for (let year = NEWEST; year >= OLDEST; year--) {
     const r = getYearRules(year, 'used');
     const limits = getTermLimits(year, 'used', 'ON');
-    const nearPrimeTerm = limits.maxTermAllowed > limits.primeMaxTerm ? limits.maxTermAllowed : 0;
+    const subprimeTerm = limits.maxTermAllowed > limits.primeMaxTerm ? limits.maxTermAllowed : 0;
     const minApr = desjardinsMaxTerm(year) > 0
       ? desjardinsFloorApr(SAMPLE_AMOUNT, year, limits.primeMaxTerm)
       : r.minApr;
@@ -33,7 +33,7 @@ function buildBands(): Band[] {
     if (
       last &&
       last.maxTerm === limits.primeMaxTerm &&
-      last.nearPrimeTerm === nearPrimeTerm &&
+      last.subprimeTerm === subprimeTerm &&
       last.minApr === minApr &&
       last.minDownPct === r.minDownPaymentPct &&
       last.bank === r.isBankFinancable
@@ -44,7 +44,7 @@ function buildBands(): Band[] {
         from: year,
         to: year,
         maxTerm: limits.primeMaxTerm,
-        nearPrimeTerm,
+        subprimeTerm,
         minApr,
         minDownPct: r.minDownPaymentPct,
         bank: r.isBankFinancable,
@@ -91,7 +91,7 @@ const LenderLimits: React.FC = () => (
               <th scope="row">{label(band, i)}</th>
               <td>
                 {band.maxTerm} mo
-                {band.nearPrimeTerm > 0 && <> ({band.nearPrimeTerm} near-prime)</>}
+                {band.subprimeTerm > 0 && <> ({band.subprimeTerm} subprime)</>}
               </td>
               <td>{band.minApr.toFixed(2)}%</td>
               <td>{band.minDownPct ? `${Math.round(band.minDownPct * 100)}%` : 'None'}</td>
@@ -104,7 +104,7 @@ const LenderLimits: React.FC = () => (
     <p className="fineprint">
       Guidelines for used vehicles in Ontario, read straight from the rules the calculator runs on. Rate floors are the
       prime sheet's lowest rate on about $50,000 financed; quotes start 1% above it. A term past the prime limit moves the
-      deal to near-prime lenders at their rates. The lender's approval is what counts.
+      deal to subprime lenders at their rates, plus their $799 lender fee. The lender's approval is what counts.
     </p>
   </section>
 );

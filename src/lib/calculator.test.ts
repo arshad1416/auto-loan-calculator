@@ -156,23 +156,23 @@ describe('calculateAutoLoan', () => {
     expect(withTrade.loanPrincipal).toBeLessThan(noTrade.loanPrincipal);
   });
 
-  it('includes OMVIC ($22), licensing ($56), admin ($2000) and PPSA ($60) fees', () => {
+  it('includes OMVIC ($22), licensing ($56), admin ($2000) and PPSA ($99) fees', () => {
     // taxable = 45000 - 0 + 2000 + 22 = 47022
     // HST = 47022 * 0.13 = 6112.86
-    // PPSA ($60 default) is financed but NOT taxable, same as licensing
-    // loan principal = 47022 + 6112.86 + 56 + 60 - 5000 = 48250.86
+    // PPSA ($99 default) is financed but NOT taxable, same as licensing
+    // loan principal = 47022 + 6112.86 + 56 + 99 - 5000 = 48289.86
     const r = calculateAutoLoan(baseInput);
-    expect(r.loanPrincipal).toBeCloseTo(48250.86, 1);
-    expect(r.ppsaFee).toBe(60);
+    expect(r.loanPrincipal).toBeCloseTo(48289.86, 1);
+    expect(r.ppsaFee).toBe(99);
   });
 
   it('PPSA is financed but not taxed, and can be overridden per deal', () => {
     const base = calculateAutoLoan(baseInput);
-    const withPpsa = calculateAutoLoan({ ...baseInput, ppsaFee: 99 });
-    // $39 more financed than the $60 default, and no change to tax
-    expect(withPpsa.loanPrincipal).toBeCloseTo(base.loanPrincipal + 39, 1);
+    const withPpsa = calculateAutoLoan({ ...baseInput, ppsaFee: 60 });
+    // $39 less financed than the $99 default, and no change to tax
+    expect(withPpsa.loanPrincipal).toBeCloseTo(base.loanPrincipal - 39, 1);
     expect(withPpsa.hst).toBeCloseTo(base.hst, 1);
-    expect(calculateAutoLoan({ ...baseInput, ppsaFee: 0 }).loanPrincipal).toBeCloseTo(base.loanPrincipal - 60, 1);
+    expect(calculateAutoLoan({ ...baseInput, ppsaFee: 0 }).loanPrincipal).toBeCloseTo(base.loanPrincipal - 99, 1);
   });
 
   // ── Payment math ──────────────────────────────────────────────────
@@ -220,8 +220,8 @@ describe('calculateAutoLoan', () => {
 
   it('zero vehicle price results in zero or near-zero payments', () => {
     const r = calculateAutoLoan({ ...baseInput, vehiclePrice: 0, downPayment: 0 });
-    // Only fees: taxable = 2022, HST = 262.86, principal = 2022 + 262.86 + 56 + 60 (PPSA) = 2400.86
-    expect(r.loanPrincipal).toBeCloseTo(2400.86, 1);
+    // Only fees: taxable = 2022, HST = 262.86, principal = 2022 + 262.86 + 56 + 99 (PPSA) = 2439.86
+    expect(r.loanPrincipal).toBeCloseTo(2439.86, 1);
   });
 
   it('large down payment wipes out the loan', () => {
@@ -733,11 +733,31 @@ describe('financingTierFor - tier follows the rate and term quoted', () => {
     expect(tier(17.99, 96)).toBe('Near-prime');
   });
 
-  it('a term past the prime limit is Near-prime even at a prime rate', () => {
+  it('a term past the prime limit is Subprime even at a prime rate', () => {
     expect(tier(9.99, 36, 2017)).toBe('Prime');
-    expect(tier(9.99, 42, 2017)).toBe('Near-prime');
+    expect(tier(9.99, 42, 2017)).toBe('Subprime');
     expect(tier(7.99, 72, 2020)).toBe('Prime');
-    expect(tier(7.99, 78, 2020)).toBe('Near-prime');
+    expect(tier(7.99, 78, 2020)).toBe('Subprime');
+    expect(tier(12.99, 48, 2016)).toBe('Subprime');
+  });
+
+  it('subprime deals carry the $799 lender fee on top of the admin fee; prime deals do not', () => {
+    const deal = { ...baseInput, vehicleYear: 2016, apr: 12.99, lenderAdminFee: 2000, provinceCode: 'ON' };
+    const prime = calculateAutoLoan({ ...deal, termMonths: 36 });
+    const sub = calculateAutoLoan({ ...deal, termMonths: 48 });
+    expect(prime.financingTier).toBe('Near-prime');
+    expect(prime.subprimeLenderFee).toBe(0);
+    expect(prime.lenderAdminFee).toBe(2000);
+    expect(sub.financingTier).toBe('Subprime');
+    expect(sub.subprimeLenderFee).toBe(799);
+    expect(sub.lenderAdminFee).toBe(2799);
+    // the fee is taxable like the admin fee: 799 * 1.13 more financed
+    expect(sub.loanPrincipal).toBeCloseTo(prime.loanPrincipal + 799 * 1.13, 1);
+  });
+
+  it('no subprime fee outside Ontario or on Specialty years (no prime-term extension there)', () => {
+    expect(calculateAutoLoan({ ...baseInput, vehicleYear: 2018, termMonths: 72, provinceCode: 'AB' }).subprimeLenderFee).toBe(0);
+    expect(calculateAutoLoan({ ...baseInput, vehicleYear: 2013, termMonths: 42 }).subprimeLenderFee).toBe(0);
   });
 
   it('a prime rate at 96 months stays Prime', () => {
