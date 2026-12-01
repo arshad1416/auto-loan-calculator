@@ -94,6 +94,8 @@ const LoanInputs: React.FC<Props> = ({
   onReset,
 }) => {
   const isTermTooLong = inputs.termMonths > results.maxTermAllowed;
+  const pastPrimeTerm = !isTermTooLong && inputs.termMonths > results.primeMaxTerm;
+  const canExtend = results.maxTermAllowed > results.primeMaxTerm;
   const isDownPaymentTooLow = inputs.downPayment < results.minDownPaymentRequired;
   // Flagged while the entry is short, and still flagged just after we raised it, so the change is noticed.
   const flagDownPayment = isDownPaymentTooLow || downPaymentRaised;
@@ -105,11 +107,10 @@ const LoanInputs: React.FC<Props> = ({
     ? termStops.indexOf(inputs.termMonths)
     : nearestStopIndex(inputs.termMonths, termStops);
 
-  // minApr is advisory (real lender rates are set by credit tier, not model
-  // year): the input shows a guideline warning instead of overriding the value.
-  // Reserve-based rate availability is computed on results for internal use
-  // only — it is deliberately not surfaced in this UI.
+  // The rate starts 1% over the prime floor (or at the subprime entry rate past the prime term), and
+  // the user can type anything down to the floor. Below it, the input warns instead of overriding.
   const belowMarket = inputs.apr < results.minApr && inputs.apr > 0;
+  const floorLabel = pastPrimeTerm ? 'Near-prime rate' : 'Prime floor';
 
   const provinceCode = inputs.provinceCode || 'ON';
   const provinceName = PROVINCES.find((p) => p.code === provinceCode)?.name ?? 'this province';
@@ -118,8 +119,8 @@ const LoanInputs: React.FC<Props> = ({
     <Field
       label="Interest rate (%)"
       note={belowMarket
-        ? `Below the going rate. Floor for ${inputs.vehicleYear}: ${results.minApr}%`
-        : `Floor for ${inputs.vehicleYear}: ${results.minApr}%`}
+        ? `Below the going rate. ${floorLabel} for ${inputs.vehicleYear}: ${results.minApr}%`
+        : `${floorLabel} for ${inputs.vehicleYear}: ${results.minApr}%`}
       tone={belowMarket ? 'warn' : undefined}
     >
       <input
@@ -138,8 +139,14 @@ const LoanInputs: React.FC<Props> = ({
     <Field
       className="field--wide"
       label={`Loan term: ${inputs.termMonths} months (${termYearsLabel(inputs.termMonths)})`}
-      note={isTermTooLong ? `Longest term for a ${inputs.vehicleYear} is ${results.maxTermAllowed} months.` : undefined}
-      tone={isTermTooLong ? 'error' : undefined}
+      note={isTermTooLong
+        ? `Longest term for a ${inputs.vehicleYear} is ${results.maxTermAllowed} months.`
+        : pastPrimeTerm
+          ? `Past the ${results.primeMaxTerm}-month prime limit: near-prime lenders only.`
+          : canExtend
+            ? `Prime lenders go to ${results.primeMaxTerm} months. Longer terms move to near-prime.`
+            : undefined}
+      tone={isTermTooLong ? 'error' : pastPrimeTerm ? 'warn' : undefined}
     >
       <input
         type="range"
@@ -152,7 +159,7 @@ const LoanInputs: React.FC<Props> = ({
       />
       <span className="range-ends">
         <span>{termStops[0]} mo</span>
-        <span>{results.maxTermAllowed} mo max ({termYearsLabel(results.maxTermAllowed)})</span>
+        <span>{results.primeMaxTerm} mo prime max ({termYearsLabel(results.primeMaxTerm)})</span>
       </span>
     </Field>
   );
