@@ -741,23 +741,20 @@ describe('financingTierFor - tier follows the rate and term quoted', () => {
     expect(tier(12.99, 48, 2016)).toBe('Subprime');
   });
 
-  it('subprime deals carry the $799 lender fee on top of the admin fee; prime deals do not', () => {
-    const deal = { ...baseInput, vehicleYear: 2016, apr: 12.99, lenderAdminFee: 2000, provinceCode: 'ON' };
-    const prime = calculateAutoLoan({ ...deal, termMonths: 36 });
-    const sub = calculateAutoLoan({ ...deal, termMonths: 48 });
-    expect(prime.financingTier).toBe('Near-prime');
-    expect(prime.subprimeLenderFee).toBe(0);
-    expect(prime.lenderAdminFee).toBe(2000);
-    expect(sub.financingTier).toBe('Subprime');
-    expect(sub.subprimeLenderFee).toBe(799);
-    expect(sub.lenderAdminFee).toBe(2799);
-    // the fee is taxable like the admin fee: 799 * 1.13 more financed
-    expect(sub.loanPrincipal).toBeCloseTo(prime.loanPrincipal + 799 * 1.13, 1);
+  it('reports the tier lender fee: $0 prime, $699 near-prime, $799 subprime, without adding it itself', () => {
+    const deal = { ...baseInput, vehicleYear: 2016, lenderAdminFee: 2000, provinceCode: 'ON' };
+    const prime = calculateAutoLoan({ ...deal, apr: 10.99, termMonths: 36 });
+    const near = calculateAutoLoan({ ...deal, apr: 12.49, termMonths: 36 });
+    const sub = calculateAutoLoan({ ...deal, apr: 12.99, termMonths: 48 });
+    expect([prime.financingTier, near.financingTier, sub.financingTier]).toEqual(['Prime', 'Near-prime', 'Subprime']);
+    expect([prime.tierLenderFee, near.tierLenderFee, sub.tierLenderFee]).toEqual([0, 699, 799]);
+    // the fee lives in the lenderAdminFee input; the calculator charges exactly what it is given
+    expect(sub.lenderAdminFee).toBe(2000);
   });
 
-  it('no subprime fee outside Ontario or on Specialty years (no prime-term extension there)', () => {
-    expect(calculateAutoLoan({ ...baseInput, vehicleYear: 2018, termMonths: 72, provinceCode: 'AB' }).subprimeLenderFee).toBe(0);
-    expect(calculateAutoLoan({ ...baseInput, vehicleYear: 2013, termMonths: 42 }).subprimeLenderFee).toBe(0);
+  it('no tier lender fee outside Ontario or on Specialty years', () => {
+    expect(calculateAutoLoan({ ...baseInput, vehicleYear: 2018, apr: 12.99, termMonths: 72, provinceCode: 'AB' }).tierLenderFee).toBe(0);
+    expect(calculateAutoLoan({ ...baseInput, vehicleYear: 2013, apr: 15.99, termMonths: 42 }).tierLenderFee).toBe(0);
   });
 
   it('a prime rate at 96 months stays Prime', () => {

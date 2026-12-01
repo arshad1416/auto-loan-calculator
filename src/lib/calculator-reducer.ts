@@ -189,7 +189,38 @@ function nextAprTouched(state: CalculatorState, action: { field: keyof Calculati
   return state.aprTouched;
 }
 
+/**
+ * Keeps the tier's lender fee inside the lender admin fee field: when the tier changes, the field
+ * moves by the difference ($2,000 prime, $2,699 near-prime, $2,799 subprime on the Ontario default).
+ * A fee the user typed shifts the same way, so their own amount is kept on top of the tier fee.
+ * The fee raises the amount financed, which can move an untouched rate's floor and so the tier;
+ * a couple of passes settle it.
+ */
+function applyTierLenderFee(next: CalculatorState, previousFee: number): CalculatorState {
+  let state = next;
+  let fee = previousFee;
+  for (let pass = 0; pass < 3 && state.results.tierLenderFee !== fee; pass++) {
+    const delta = state.results.tierLenderFee - fee;
+    fee = state.results.tierLenderFee;
+    const base = state.inputs.lenderAdminFee ?? state.results.lenderAdminFee;
+    const inputs = { ...state.inputs, lenderAdminFee: Math.max(0, base + delta) };
+    const settled = state.reverseMode
+      ? settleReverse(state, inputs, state.aprTouched)
+      : settleForward(inputs, state.aprTouched);
+    state = { ...state, ...settled };
+  }
+  return state;
+}
+
 export function calculatorReducer(state: CalculatorState, action: CalculatorAction): CalculatorState {
+  const next = reduce(state, action);
+  if (next === state || action.type === 'RESET') return next;
+  // A province change resets the admin fee to that province's default, which holds no tier fee.
+  const resetFee = action.type === 'SET_FIELD' && action.field === 'provinceCode';
+  return applyTierLenderFee(next, resetFee ? 0 : state.results.tierLenderFee);
+}
+
+function reduce(state: CalculatorState, action: CalculatorAction): CalculatorState {
   switch (action.type) {
     case 'SET_FIELD': {
       if (state.reverseMode) {

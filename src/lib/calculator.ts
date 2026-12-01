@@ -69,10 +69,12 @@ export interface CalculationResult {
   provinceCode?: string;
   regulatingFee?: number;
   regulatingFeeName?: string;
-  /** Total lender admin fee, including subprimeLenderFee */
   lenderAdminFee: number;
-  /** SUBPRIME_LENDER_FEE when the term is past the prime limit, else 0 */
-  subprimeLenderFee: number;
+  /**
+   * The part of the lender admin fee this tier's lenders add (TIER_LENDER_FEE). The calculator does
+   * not add it: the reducer keeps it inside the lenderAdminFee input, so the field shows the total.
+   */
+  tierLenderFee: number;
   dealerAdminFee: number;
   ppsaFee: number;
   warranty: number;
@@ -167,8 +169,21 @@ export type FinancingTier = 'Prime' | 'Near-prime' | 'Subprime' | 'Specialty';
 export const PRIME_APR_CEILING = 10.99;
 /** Every subprime sheet on the panel caps here. */
 export const SUBPRIME_TERM_CEILING = 84;
-/** Lender fee subprime lenders charge on top of the admin fee (owner, 2026-12-01). */
-export const SUBPRIME_LENDER_FEE = 799;
+/**
+ * What near-prime and subprime lenders add to the $2,000 Ontario lender admin fee (owner,
+ * 2026-12-01): $2,699 near-prime, $2,799 subprime.
+ */
+export const TIER_LENDER_FEE: Record<FinancingTier, number> = {
+  Prime: 0,
+  'Near-prime': 699,
+  Subprime: 799,
+  Specialty: 0,
+};
+
+/** Tier lender fee for a quote; Ontario only, where the $2,000 admin fee it adds to applies. */
+export function tierLenderFeeFor(tier: FinancingTier, provinceCode: string | undefined): number {
+  return (provinceCode || 'ON') === 'ON' ? TIER_LENDER_FEE[tier] : 0;
+}
 /** Prime quotes default this far above the prime floor (the owner, 2026-12-01). */
 export const PRIME_DEFAULT_MARKUP = 1;
 
@@ -413,10 +428,8 @@ export const calculateAutoLoan = (input: CalculationInput): CalculationResult =>
   const regulatingFee = province.regulatingFee;
 
   // Lender (bank) admin fee defaults to $2,000 in ON, $0 elsewhere
-  // Past the prime term only subprime lenders book the deal, and they add their own lender fee.
-  const isSubprime = rules.financingTier !== 'Specialty' && termMonths > primeMaxTerm;
-  const subprimeLenderFee = isSubprime ? SUBPRIME_LENDER_FEE : 0;
-  const lenderAdmin = (lenderAdminFee ?? (provCode === 'ON' ? 2000 : 0)) + subprimeLenderFee;
+  const lenderAdmin = lenderAdminFee ?? (provCode === 'ON' ? 2000 : 0);
+  const financingTier = financingTierFor(apr, termMonths, primeMaxTerm, rules.financingTier);
   const dealerAdmin = dealerAdminFee ?? 0;
   // PPSA is a government registration fee: financed, but not taxable (same treatment as licensing).
   const ppsa = ppsaFee ?? DEFAULT_PPSA_FEE;
@@ -523,7 +536,7 @@ export const calculateAutoLoan = (input: CalculationInput): CalculationResult =>
     minApr,
     minDownPaymentRequired,
     isBankFinancable,
-    financingTier: financingTierFor(apr, termMonths, primeMaxTerm, rules.financingTier),
+    financingTier,
     schedule,
     maxVehiclePrice: toCents(vehiclePrice),
     financedNegativeEquity,
@@ -532,7 +545,7 @@ export const calculateAutoLoan = (input: CalculationInput): CalculationResult =>
     regulatingFee,
     regulatingFeeName: province.regulatingFeeName,
     lenderAdminFee: lenderAdmin,
-    subprimeLenderFee,
+    tierLenderFee: tierLenderFeeFor(financingTier, provCode),
     dealerAdminFee: dealerAdmin,
     ppsaFee: ppsa,
     warranty: warrantyFee,

@@ -104,7 +104,7 @@ const LenderLimits: React.FC = () => (
     <p className="fineprint">
       Guidelines for used vehicles in Ontario, read straight from the rules the calculator runs on. Rate floors are the
       prime sheet's lowest rate on about $50,000 financed; quotes start 1% above it. A term past the prime limit moves the
-      deal to subprime lenders at their rates, plus their $799 lender fee. The lender's approval is what counts.
+      deal to subprime lenders at their rates, and the lender admin fee rises to $2,799 ($2,699 on a near-prime rate). The lender's approval is what counts.
     </p>
   </section>
 );

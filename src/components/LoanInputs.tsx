@@ -285,8 +285,8 @@ const LoanInputs: React.FC<Props> = ({
         </p>
         <div className="fields fields--three">
           {plainMoney('Licensing fee ($)', 'licensingFee')}
-          {plainMoney('Lender admin fee ($)', 'lenderAdminFee', undefined, results.subprimeLenderFee > 0
-            ? `Includes $${results.subprimeLenderFee} subprime lender fee on top of this.`
+          {plainMoney('Lender admin fee ($)', 'lenderAdminFee', undefined, results.tierLenderFee > 0
+            ? `Includes the $${results.tierLenderFee} ${results.financingTier.toLowerCase()} lender fee.`
             : undefined)}
           {plainMoney('Dealer admin fee ($)', 'dealerAdminFee')}
           <Field label="PPSA fee ($)" note="Approximate. Lenders charge $32 to $99. Financed, not taxed.">
