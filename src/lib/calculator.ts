@@ -69,7 +69,10 @@ export interface CalculationResult {
   provinceCode?: string;
   regulatingFee?: number;
   regulatingFeeName?: string;
+  /** Total lender admin fee, including subprimeLenderFee */
   lenderAdminFee: number;
+  /** SUBPRIME_LENDER_FEE when the term is past the prime limit, else 0 */
+  subprimeLenderFee: number;
   dealerAdminFee: number;
   ppsaFee: number;
   warranty: number;
@@ -100,11 +103,10 @@ const NEGATIVE_EQUITY_CAP = 0.40; // Max % of vehicle price that can be rolled i
 
 /**
  * PPSA / government security-registration fee, financed on every contract reviewed.
- * APPROXIMATE — the actual fee varies by lender and term. Observed across 20 signed 2026 contracts:
- * $32-$99 (National Bank $32-$88 government portion, Northlake $99, Santander/CIBC $60.25).
- * Override per deal rather than relying on this default.
+ * $99 is the market average for prime and subprime lenders (owner, 2026-12-01); 2026 contracts
+ * ranged $32-$99. Override per deal rather than relying on this default.
  */
-const DEFAULT_PPSA_FEE = 60;
+const DEFAULT_PPSA_FEE = 99;
 
 export interface ProvinceData {
   code: string;
@@ -150,20 +152,23 @@ interface YearRules {
   minDownPaymentPct: number;
 }
 
-export type FinancingTier = 'Prime' | 'Near-prime' | 'Specialty';
+export type FinancingTier = 'Prime' | 'Near-prime' | 'Subprime' | 'Specialty';
 
 /**
  * Tier is a property of the quoted deal, not of the model year alone.
  *
  * - Prime: the term is within what the prime lender (Desjardins, in ON) finances for the year, and
  *   the rate is no higher than the top of its fixed grid, 10.99%.
- * - Near-prime: the term goes past the prime limit, or the rate is above 10.99%. These deals are
- *   placed with subprime lenders, whose sheets cap at 84 months.
+ * - Subprime: the term goes past the prime limit. Only subprime lenders book that, and their
+ *   sheets cap at 84 months (owner, 2026-12-01).
+ * - Near-prime: a prime term, but the rate is above 10.99%.
  * - Specialty: years no bank sheet covers.
  */
 export const PRIME_APR_CEILING = 10.99;
 /** Every subprime sheet on the panel caps here. */
 export const SUBPRIME_TERM_CEILING = 84;
+/** Lender fee subprime lenders charge on top of the admin fee (owner, 2026-12-01). */
+export const SUBPRIME_LENDER_FEE = 799;
 /** Prime quotes default this far above the prime floor (the owner, 2026-12-01). */
 export const PRIME_DEFAULT_MARKUP = 1;
 
@@ -174,12 +179,13 @@ export function financingTierFor(
   yearTier: string,
 ): FinancingTier {
   if (yearTier === 'Specialty') return 'Specialty';
-  if (termMonths > primeMaxTerm || apr > PRIME_APR_CEILING) return 'Near-prime';
+  if (termMonths > primeMaxTerm) return 'Subprime';
+  if (apr > PRIME_APR_CEILING) return 'Near-prime';
   return 'Prime';
 }
 
 /**
- * Subprime lenders' entry (near-prime) rate and the longest term each books by model year, for the
+ * Subprime lenders' entry rate and the longest term each books by model year, for the
  * years where that runs past the Desjardins limit. "Entry" is the lowest tier above the prime
  * ceiling: NorthLake's Titanium/Platinum tiers (6.99%/8.99%) are prime credit and are left out.
  * Terms are the best condition grade (low mileage); heavier units book shorter.
@@ -221,7 +227,7 @@ export function subprimeMaxTermForYear(vehicleYear: number): number {
  * Lowest subprime entry rate for this year among the lenders that book this term, or null when
  * none does.
  */
-export function nearPrimeAprFor(vehicleYear: number, termMonths: number): number | null {
+export function subprimeAprFor(vehicleYear: number, termMonths: number): number | null {
   const rates = SUBPRIME_OFFERS
     .filter((o) => (o.termByYear[vehicleYear] ?? 0) >= termMonths)
     .map((o) => o.apr);
@@ -239,7 +245,7 @@ export interface TermLimits {
 
 /**
  * In ON the prime limit is the Desjardins amortization table, and the term can be extended to the
- * longest subprime term at a near-prime rate. Elsewhere (and for years Desjardins does not cover)
+ * longest subprime term at a subprime lender's rate. Elsewhere (and for years Desjardins does not cover)
  * the panel guideline is the only limit.
  */
 export function getTermLimits(
@@ -407,7 +413,10 @@ export const calculateAutoLoan = (input: CalculationInput): CalculationResult =>
   const regulatingFee = province.regulatingFee;
 
   // Lender (bank) admin fee defaults to $2,000 in ON, $0 elsewhere
-  const lenderAdmin = lenderAdminFee ?? (provCode === 'ON' ? 2000 : 0);
+  // Past the prime term only subprime lenders book the deal, and they add their own lender fee.
+  const isSubprime = rules.financingTier !== 'Specialty' && termMonths > primeMaxTerm;
+  const subprimeLenderFee = isSubprime ? SUBPRIME_LENDER_FEE : 0;
+  const lenderAdmin = (lenderAdminFee ?? (provCode === 'ON' ? 2000 : 0)) + subprimeLenderFee;
   const dealerAdmin = dealerAdminFee ?? 0;
   // PPSA is a government registration fee: financed, but not taxable (same treatment as licensing).
   const ppsa = ppsaFee ?? DEFAULT_PPSA_FEE;
@@ -467,14 +476,14 @@ export const calculateAutoLoan = (input: CalculationInput): CalculationResult =>
   const desjardinsReservePct = desjardinsReserveFor(apr, loanPrincipal, vehicleYear, termMonths, provCode);
 
   // 4c. Prime floor: the Desjardins sheet's lowest rate for this deal at a prime term, else the
-  // year's guideline floor. Past the prime term the floor is the near-prime starting rate.
+  // year's guideline floor. Past the prime term the floor is the subprime lender's starting rate.
   const primeFloorApr = desjardinsCap > 0
     ? desjardinsFloorApr(loanPrincipal, vehicleYear, Math.min(termMonths, primeMaxTerm))
     : rules.minApr;
   const pastPrimeTerm = termMonths > primeMaxTerm;
-  const nearPrimeApr = pastPrimeTerm ? nearPrimeAprFor(vehicleYear, termMonths) : null;
-  const minApr = nearPrimeApr ?? primeFloorApr;
-  const defaultApr = nearPrimeApr ?? Math.round((primeFloorApr + PRIME_DEFAULT_MARKUP) * 100) / 100;
+  const subprimeApr = pastPrimeTerm ? subprimeAprFor(vehicleYear, termMonths) : null;
+  const minApr = subprimeApr ?? primeFloorApr;
+  const defaultApr = subprimeApr ?? Math.round((primeFloorApr + PRIME_DEFAULT_MARKUP) * 100) / 100;
 
   // 5. Monthly Payment Formula
   const monthlyRate = apr / 100 / 12;
@@ -523,6 +532,7 @@ export const calculateAutoLoan = (input: CalculationInput): CalculationResult =>
     regulatingFee,
     regulatingFeeName: province.regulatingFeeName,
     lenderAdminFee: lenderAdmin,
+    subprimeLenderFee,
     dealerAdminFee: dealerAdmin,
     ppsaFee: ppsa,
     warranty: warrantyFee,

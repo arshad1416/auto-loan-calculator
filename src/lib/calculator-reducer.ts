@@ -61,7 +61,7 @@ const DEFAULTS: CalculationInput = {
   licensingFee: 59,
   lenderAdminFee: 0,
   dealerAdminFee: 0,
-  ppsaFee: 60, // approximate — varies by lender, $32-$99 observed on 2026 contracts
+  ppsaFee: 99, // market average for prime and subprime (owner, 2026-12-01)
   warranty: 0,
   safetyCertification: 0,
   otherFees: 0,

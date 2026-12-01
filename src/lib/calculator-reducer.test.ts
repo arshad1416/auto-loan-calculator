@@ -59,7 +59,7 @@ describe('calculatorReducer — Desjardins-backed rate seeding and insurance', (
     expect(state.aprTouched).toBe(false);
   });
 
-  it('extending past the prime term switches to the subprime rate and Near-prime; coming back restores prime', () => {
+  it('extending past the prime term switches to Subprime with its rate and $799 fee; coming back restores prime', () => {
     let state = calculatorReducer(makeState({}), { type: 'SET_YEAR', year: 2018 });
     expect(state.inputs.termMonths).toBe(48);
     expect(state.inputs.apr).toBe(10.99);
@@ -67,7 +67,9 @@ describe('calculatorReducer — Desjardins-backed rate seeding and insurance', (
 
     state = calculatorReducer(state, { type: 'SET_FIELD', field: 'termMonths', value: 54 });
     expect(state.inputs.apr).toBe(11.49);
-    expect(state.results.financingTier).toBe('Near-prime');
+    expect(state.results.financingTier).toBe('Subprime');
+    expect(state.results.lenderAdminFee).toBe(2799);
+    expect(state.inputs.lenderAdminFee ?? 2000).toBe(2000); // the entered fee is untouched
 
     state = calculatorReducer(state, { type: 'SET_FIELD', field: 'termMonths', value: 72 });
     expect(state.inputs.apr).toBe(12.99);
@@ -75,6 +77,7 @@ describe('calculatorReducer — Desjardins-backed rate seeding and insurance', (
     state = calculatorReducer(state, { type: 'SET_FIELD', field: 'termMonths', value: 36 });
     expect(state.inputs.apr).toBe(10.99);
     expect(state.results.financingTier).toBe('Prime');
+    expect(state.results.subprimeLenderFee).toBe(0);
   });
 
   it('a typed rate (the floor itself, say) stays until the term crosses the prime limit', () => {

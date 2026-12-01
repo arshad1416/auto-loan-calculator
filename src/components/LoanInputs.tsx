@@ -110,7 +110,7 @@ const LoanInputs: React.FC<Props> = ({
   // The rate starts 1% over the prime floor (or at the subprime entry rate past the prime term), and
   // the user can type anything down to the floor. Below it, the input warns instead of overriding.
   const belowMarket = inputs.apr < results.minApr && inputs.apr > 0;
-  const floorLabel = pastPrimeTerm ? 'Near-prime rate' : 'Prime floor';
+  const floorLabel = pastPrimeTerm ? 'Subprime rate' : 'Prime floor';
 
   const provinceCode = inputs.provinceCode || 'ON';
   const provinceName = PROVINCES.find((p) => p.code === provinceCode)?.name ?? 'this province';
@@ -142,9 +142,9 @@ const LoanInputs: React.FC<Props> = ({
       note={isTermTooLong
         ? `Longest term for a ${inputs.vehicleYear} is ${results.maxTermAllowed} months.`
         : pastPrimeTerm
-          ? `Past the ${results.primeMaxTerm}-month prime limit: near-prime lenders only.`
+          ? `Past the ${results.primeMaxTerm}-month prime limit: subprime lenders only.`
           : canExtend
-            ? `Prime lenders go to ${results.primeMaxTerm} months. Longer terms move to near-prime.`
+            ? `Prime lenders go to ${results.primeMaxTerm} months. Longer terms move to subprime.`
             : undefined}
       tone={isTermTooLong ? 'error' : pastPrimeTerm ? 'warn' : undefined}
     >
@@ -164,8 +164,8 @@ const LoanInputs: React.FC<Props> = ({
     </Field>
   );
 
-  const plainMoney = (label: string, field: keyof CalculationInput, className?: string) => (
-    <Field label={label} className={className}>
+  const plainMoney = (label: string, field: keyof CalculationInput, className?: string, note?: string) => (
+    <Field label={label} className={className} note={note}>
       <input
         type="text"
         inputMode="numeric"
@@ -285,7 +285,9 @@ const LoanInputs: React.FC<Props> = ({
         </p>
         <div className="fields fields--three">
           {plainMoney('Licensing fee ($)', 'licensingFee')}
-          {plainMoney('Lender admin fee ($)', 'lenderAdminFee')}
+          {plainMoney('Lender admin fee ($)', 'lenderAdminFee', undefined, results.subprimeLenderFee > 0
+            ? `Includes $${results.subprimeLenderFee} subprime lender fee on top of this.`
+            : undefined)}
           {plainMoney('Dealer admin fee ($)', 'dealerAdminFee')}
           <Field label="PPSA fee ($)" note="Approximate. Lenders charge $32 to $99. Financed, not taxed.">
             <input
